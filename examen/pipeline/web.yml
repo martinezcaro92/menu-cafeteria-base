@@ -1,0 +1,78 @@
+# Workflow de publicación del menú de la cafetería en GitHub Pages.
+# Requisito previo: Settings > Pages > Source = "GitHub Actions" (apartado 14).
+name: Comprobar y publicar la web
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar el repositorio
+        uses: actions/checkout@v4
+
+      - name: Comprobar que no quedan marcas de conflicto
+        run: |
+          if grep -rnE '^(<<<<<<< |=======$|>>>>>>> )' . --exclude-dir=.git --exclude-dir=.github; then
+            echo "::error::Hay marcas de conflicto sin resolver"
+            exit 1
+          fi
+          echo "Sin marcas de conflicto"
+
+      - name: Comprobar los ficheros obligatorios
+        run: |
+          faltan=0
+          for f in index.html css/estilos.css README.md CHANGELOG.md .gitignore TURNOS.md; do
+            if [ ! -s "$f" ]; then
+              echo "::error::Falta el fichero $f o está vacío"
+              faltan=1
+            fi
+          done
+          exit $faltan
+
+      - name: Comprobar el README
+        run: |
+          grep -q '^## Estructura del proyecto' README.md || {
+            echo "::error::El README no tiene la sección 'Estructura del proyecto'"
+            exit 1
+          }
+          echo "README correcto"
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.despliegue.outputs.page_url }}
+    steps:
+      - name: Descargar el repositorio
+        uses: actions/checkout@v4
+
+      - name: Preparar el sitio (solo la web, sin ficheros del repositorio)
+        run: |
+          mkdir _site
+          cp -r index.html css img _site/
+
+      - name: Configurar Pages
+        uses: actions/configure-pages@v5
+
+      - name: Subir el artefacto
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Desplegar en GitHub Pages
+        id: despliegue
+        uses: actions/deploy-pages@v4
